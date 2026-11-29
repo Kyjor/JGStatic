@@ -307,13 +307,6 @@ function read_bool!(c::Ptr{JsonCursor})::Int32
     return Int32(0)
 end
 
-function f64_to_i32(x::Float64)::Int32
-    if x >= 0.0
-        return unsafe_trunc(Int32, x + 0.5)
-    end
-    return unsafe_trunc(Int32, x - 0.5)
-end
-
 struct SceneVec3
     x::Float64
     y::Float64

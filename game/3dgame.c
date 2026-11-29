@@ -1,0 +1,78 @@
+#include <stdio.h>
+#include "../jg_static.h"
+/*
+ * Linux (from game/):
+ *   gcc -o game game.c \
+ *     -L/home/kyjor/Documents/Projects/Julia/JGStatic/lib_desktop \
+ *     -Wl,-rpath,/home/kyjor/Documents/Projects/Julia/JGStatic/lib_desktop \
+ *     -ljg_static -lSDL2_image -lSDL2_mixer -lSDL2 \
+ *     -rdynamic
+ *
+ * macOS (from game/):
+ *   gcc -o game game.c \
+ *     -L/Users/kyleconel/Documents/Projects/JGStatic/lib_desktop \
+ *     -Wl,-rpath,/Users/kyleconel/Documents/Projects/JGStatic/lib_desktop \
+ *     -L/opt/homebrew/lib \
+ *     -Wl,-rpath,/opt/homebrew/lib \
+ *     -ljg_static -lSDL2_image -lSDL2_mixer -lSDL2 \
+ *     -framework Cocoa \
+ *     -rdynamic
+ *
+ * Windows (MSYS2 UCRT64, from game/). gcc is not on the default PowerShell PATH.
+ * No rpath: run the exe from a shell where C:\msys64\ucrt64\bin is on PATH so SDL2*.dll load.
+ *   $env:Path = "C:\msys64\ucrt64\bin;" + $env:Path
+ *   gcc -o game.exe game.c -L../lib_desktop -ljg_static -lSDL2_image -lSDL2_mixer -lSDL2
+ */
+#ifndef JG_NO_MAIN
+int main(void) {
+    game_loop();
+
+    return 0;
+}
+#endif
+
+void game_configure() {
+    printf("configure func\n");
+}
+
+void game_load() {
+    printf("load func\n");
+}
+
+static int key_left;
+static int key_right;
+static int key_up;
+static int key_down;
+static double gravity = 9.81;
+static double jump_force = 5.5;
+static int jump_cooldown = 0;
+static int jump_was_down = 0;
+
+void game_update(double dt) {
+}
+
+void game_late_update(void) {
+}
+
+void game_key_pressed(int key) {
+    if (key == 1073741904) key_left = 1;
+    else if (key == 1073741903) key_right = 1;
+    else if (key == 1073741906) key_up = 1;
+    else if (key == 1073741905) key_down = 1;
+}
+
+void game_draw() {
+
+}
+
+void game_key_released(int key) {
+    if (key == 1073741904) key_left = 0;
+    else if (key == 1073741903) key_right = 0;
+    else if (key == 1073741906) key_up = 0;
+    else if (key == 1073741905) key_down = 0;
+}
+
+
+void game_shutdown() {
+    printf("shutdown func\n");
+}

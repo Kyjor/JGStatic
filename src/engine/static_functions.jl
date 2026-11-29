@@ -31,12 +31,12 @@ end
 function game_loop()::Int32
     if !JG_TARGET_WASM || llvm_clock_get() == UInt64(0)
         load()
-        llvm_game_load()
+        #llvm_game_load()
         if init() != Int32(0)
             return Int32(-1)
         end
         open_window(str_ptr(w"Test"))
-        prepare_sprites()
+        #prepare_sprites()
         llvm_clock_set(llvm_SDL_GetPerformanceCounter())
     end
 

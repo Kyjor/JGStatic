@@ -6,6 +6,7 @@ functions_to_compile = [
     (render_clear, (), "render_clear"),
     (render_present, (), "render_present"),
     (renderer_slot, (Int32, UInt64), "renderer_slot"),
+    (fb_slot, (Int32, UInt64), "fb_slot"),
     (fps_slot, (Int32, UInt64), "fps_slot"),
     (scene_slot, (Int32, UInt64), "scene_slot"),
     (clock_slot, (Int32, UInt64), "clock_slot"),

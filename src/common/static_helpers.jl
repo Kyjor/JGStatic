@@ -113,3 +113,18 @@ const ASSETS_SOUNDS_INFIX = Val{(
 @inline function ptr_is_julia_nothing(p::Ptr{Cvoid})::Bool
     return ccall(:static_ptr_is_julia_nothing, Int32, (Ptr{Cvoid},), p) != Int32(0)
 end
+
+# Alloc-safe round-to-nearest (avoid Base.round — pulls Julia runtime).
+@inline function f64_to_i32(x::Float64)::Int32
+    if x >= 0.0
+        return unsafe_trunc(Int32, x + 0.5)
+    end
+    return unsafe_trunc(Int32, x - 0.5)
+end
+
+@inline function f32_to_i32(x::Float32)::Int32
+    if x >= 0.0f0
+        return unsafe_trunc(Int32, x + 0.5f0)
+    end
+    return unsafe_trunc(Int32, x - 0.5f0)
+end
