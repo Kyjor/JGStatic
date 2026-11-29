@@ -68,10 +68,21 @@ function open_window(name::Ptr{UInt8})::Int32
     return Int32(-1)
 end
 
+function put_pixel(x::Int32, y::Int32, r::Int32, g::Int32, b::Int32, a::Int32)
+    put_pixel(llvm_get_framebuffer(), x, y, pack_argb(color_u8(a), color_u8(r), color_u8(g), color_u8(b)))
+    return
+end
+
 function put_pixel(fb::Ptr{SoftFramebuffer}, x::Int32, y::Int32, color::UInt32)
     if fb == Ptr{SoftFramebuffer}(C_NULL)
+        printf(w"Framebuffer is null\n")
         return
     end
+    _put_pixel(fb, x, y, color)
+    return
+end
+
+function _put_pixel(fb::Ptr{SoftFramebuffer}, x::Int32, y::Int32, color::UInt32)
     w::Int32 = fb.width
     h::Int32 = fb.height
     if x < Int32(0) || y < Int32(0) || x >= w || y >= h
@@ -85,19 +96,43 @@ function put_pixel(fb::Ptr{SoftFramebuffer}, x::Int32, y::Int32, color::UInt32)
     return
 end
 
+
 function line(ax::Int32, ay::Int32, bx::Int32, by::Int32, r::Int32, g::Int32, b::Int32, a::Int32)
     fb::Ptr{SoftFramebuffer} = llvm_get_framebuffer()
     if fb == Ptr{SoftFramebuffer}(C_NULL)
         return
     end
-    color::UInt32 = pack_argb(color_u8(a), color_u8(r), color_u8(g), color_u8(b))
-    t::Float32 = 0.0f0
 
-    while t < 1.0f0
-        x::Int32 = f32_to_i32(Float32(ax) + Float32(bx - ax) * t)
-        y::Int32 = f32_to_i32(Float32(ay) + Float32(by - ay) * t)
-        put_pixel(fb, x, y, color)
-        t += 0.001f0
+    steep::Bool = abs(ax-bx) < abs(ay-by)
+    if steep 
+        ax, ay = ay, ax
+        bx, by = by, bx
+    end
+    if ax > bx
+        ax, bx = bx, ax
+        ay, by = by, ay
+    end
+
+    color::UInt32 = pack_argb(color_u8(a), color_u8(r), color_u8(g), color_u8(b))
+    
+    x::Int32 = ax
+    y::Int32 = ay
+    ierror::Int32 = Int32(0)
+    while x < bx
+        # t::Float32 = Float32(x - ax) / Float32(bx - ax)
+        # y::Int32 = f32_to_i32(Float32(ay) + Float32(by - ay) * t)
+        
+        if steep
+            put_pixel(fb, y, x, color)
+        else
+            put_pixel(fb, x, y, color)
+        end
+
+        ierror += Int32(2) * abs(by-ay)
+        y += (by > ay ? Int32(1) : Int32(-1)) * (ierror > bx - ax)
+        ierror -= Int32(2) * (bx-ax) * (ierror > bx - ax)
+
+        x += Int32(1)
     end
     return
 end

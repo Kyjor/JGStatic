@@ -47,8 +47,15 @@ static double gravity = 9.81;
 static double jump_force = 5.5;
 static int jump_cooldown = 0;
 static int jump_was_down = 0;
+static double total_dt = 0.0;
+static long frame_count = 0;
 
 void game_update(double dt) {
+    if (dt > 0.0) {
+        total_dt += dt;
+        frame_count += 1;
+        printf("frame: %.2f ms (%.1f fps)\n", dt * 1000.0, 1.0 / dt);
+    }
 }
 
 void game_late_update(void) {
@@ -71,6 +78,10 @@ void game_draw() {
     line(cx, cy, bx, by,   0, 255,   0, 255);
     line(cx, cy, ax, ay,   0, 200, 255, 255);
     line(ax, ay, cx, cy,   0,   0, 255, 255);
+
+    put_pixel(ax, ay, 255, 255, 255, 255);
+    put_pixel(bx, by, 255, 255, 255, 255);
+    put_pixel(cx, cy, 255, 255, 255, 255);
 }
 
 void game_key_released(int key) {
@@ -82,5 +93,10 @@ void game_key_released(int key) {
 
 
 void game_shutdown() {
+    if (frame_count > 0 && total_dt > 0.0) {
+        double avg_fps = (double)frame_count / total_dt;
+        double avg_ms = (total_dt / (double)frame_count) * 1000.0;
+        printf("average: %.2f ms (%.1f fps) over %ld frames\n", avg_ms, avg_fps, frame_count);
+    }
     printf("shutdown func\n");
 }

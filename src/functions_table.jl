@@ -21,6 +21,7 @@ functions_to_compile = [
     (get_entity_position_x, (Int32,), "get_entity_position_x"),
     (get_entity_position_y, (Int32,), "get_entity_position_y"),
     (game_loop, (), "game_loop"),
-    (line, (Int32, Int32, Int32, Int32, Int32, Int32, Int32, Int32,), "line")
+    (line, (Int32, Int32, Int32, Int32, Int32, Int32, Int32, Int32,), "line"),
+    (put_pixel, (Int32, Int32, Int32, Int32, Int32, Int32,), "put_pixel"),
 #     (static_play_sound, (Int32, Ptr{Cvoid}, Int32, Int32), "static_play_sound"),
     ]

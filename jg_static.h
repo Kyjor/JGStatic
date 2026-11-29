@@ -28,4 +28,5 @@ void set_entity_velocity_y(int32_t index, double vy);
 int entity_on_ground(int32_t index);
 void camera_set_position(double x, double y);
 void line(int32_t ax, int32_t ay, int32_t bx, int32_t by, int32_t r, int32_t g,  int32_t b, int32_t a);
+void put_pixel(int32_t x, int32_t y, int32_t r, int32_t g,  int32_t b, int32_t a);
 #endif /* JG_STATIC_H */
