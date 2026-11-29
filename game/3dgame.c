@@ -63,6 +63,14 @@ void game_key_pressed(int key) {
 
 void game_draw() {
 
+    int ax =  7, ay =  3;
+    int bx = 12, by = 37;
+    int cx = 62, cy = 53;
+
+    line(ax, ay, bx, by, 255, 128,  64, 255);
+    line(cx, cy, bx, by,   0, 255,   0, 255);
+    line(cx, cy, ax, ay,   0, 200, 255, 255);
+    line(ax, ay, cx, cy,   0,   0, 255, 255);
 }
 
 void game_key_released(int key) {

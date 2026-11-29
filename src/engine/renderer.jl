@@ -130,9 +130,6 @@ function render_clear()
         end
     end
 
-    # Demo line
-    line(Int32(40), Int32(40), Int32(400), Int32(300), Int32(255), Int32(0), Int32(0), Int32(255))
-
     renderer = llvm_get_renderer()
     llvm_SDL_SetRenderDrawColor(renderer, red, green, blue, alpha)
     llvm_SDL_RenderClear(renderer)
