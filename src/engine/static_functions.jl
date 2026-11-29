@@ -31,7 +31,7 @@ end
 function game_loop()::Int32
     if !JG_TARGET_WASM || llvm_clock_get() == UInt64(0)
         load()
-        #llvm_game_load()
+        llvm_game_load()
         if init() != Int32(0)
             return Int32(-1)
         end
@@ -83,6 +83,12 @@ function load()
     path::Ptr{UInt8} = str_ptr(w"scenes/scene.json")
     scene::Ptr{Scene} = llvm_load_scene(path)
     wasm_free(path)
+    if scene == Ptr{Scene}(C_NULL)
+        # Support running from repo root or from game/ by trying parent-relative scene path.
+        path = str_ptr(w"../scenes/scene.json")
+        scene = llvm_load_scene(path)
+        wasm_free(path)
+    end
     if scene == Ptr{Scene}(C_NULL)
         printf(c"scene load failed\n")
     end

@@ -377,7 +377,7 @@ function read_file(path::Ptr{UInt8})::FileBytes
     file::Ptr{Cvoid} = llvm_fopen(path, mode)
     wasm_free(mode)
     if file == Ptr{Cvoid}(C_NULL)
-        printf(c"failed to open scene\n")
+        printf(c"failed to open file\n")
         return none
     end
     if llvm_fseek(file, Int64(0), Int32(2)) != Int32(0)
@@ -1282,7 +1282,7 @@ function load_scene(path::Ptr{UInt8})::Ptr{Scene}
     read_root!(scene, cursor, MODE_FILL)
     wasm_free(Ptr{Cvoid}(cursor))
     resolve_parents!(scene)
-    print_scene(scene)
+    #print_scene(scene)
     llvm_set_scene(scene)
     return scene
 end

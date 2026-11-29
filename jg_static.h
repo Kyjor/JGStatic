@@ -29,4 +29,14 @@ int entity_on_ground(int32_t index);
 void camera_set_position(double x, double y);
 void line(int32_t ax, int32_t ay, int32_t bx, int32_t by, int32_t r, int32_t g,  int32_t b, int32_t a);
 void put_pixel(int32_t x, int32_t y, int32_t r, int32_t g,  int32_t b, int32_t a);
+int32_t wire_model_load_obj(const uint8_t *path);
+int32_t wire_model_ensure_default(void);
+int32_t wire_model_vertex_count(void);
+int32_t wire_model_edge_count(void);
+double wire_model_vertex_x(int32_t index);
+double wire_model_vertex_y(int32_t index);
+double wire_model_vertex_z(int32_t index);
+int32_t wire_model_edge_a(int32_t index);
+int32_t wire_model_edge_b(int32_t index);
+int32_t wire_model_draw(double yaw, double pitch, double view_distance, double view_scale);
 #endif /* JG_STATIC_H */
