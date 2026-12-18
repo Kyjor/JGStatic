@@ -23,6 +23,7 @@ functions_to_compile = [
     (game_loop, (), "game_loop"),
     (line, (Int32, Int32, Int32, Int32, Int32, Int32, Int32, Int32,), "line"),
     (put_pixel, (Int32, Int32, Int32, Int32, Int32, Int32,), "put_pixel"),
+    (triangle, (Int32, Int32, Int32, Int32, Int32, Int32, Int32, Int32, Int32, Int32), "triangle"),
     (wire_model_load_obj, (Ptr{UInt8},), "wire_model_load_obj"),
     (wire_model_ensure_default, (), "wire_model_ensure_default"),
     (wire_model_vertex_count, (), "wire_model_vertex_count"),

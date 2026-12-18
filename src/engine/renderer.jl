@@ -73,6 +73,11 @@ function put_pixel(x::Int32, y::Int32, r::Int32, g::Int32, b::Int32, a::Int32)
     return
 end
 
+function put_pixel(x::Int32, y::Int32, color::UInt32)
+    put_pixel(llvm_get_framebuffer(), x, y, color)
+    return
+end
+
 function put_pixel(fb::Ptr{SoftFramebuffer}, x::Int32, y::Int32, color::UInt32)
     if fb == Ptr{SoftFramebuffer}(C_NULL)
         printf(w"Framebuffer is null\n")
@@ -134,6 +139,44 @@ function line(ax::Int32, ay::Int32, bx::Int32, by::Int32, r::Int32, g::Int32, b:
 
         x += Int32(1)
     end
+    return
+end
+
+function triangle(ax::Int32, ay::Int32, bx::Int32, by::Int32, cx::Int32, cy::Int32, r::Int32, g::Int32, b::Int32, a::Int32)
+    if ay > by
+        ax, bx = bx, ax
+        ay, by = by, ay
+    end
+    if ay > cy
+        ax, cx = cx, ax
+        ay, cy = cy, ay
+    end
+    if by > cy
+        bx, cx = cx, bx
+        by, cy = cy, by
+    end
+    
+    total_height::Int32 = cy - ay
+
+    color::UInt32 = pack_argb(color_u8(a), color_u8(r), color_u8(g), color_u8(b))
+    if ay != by 
+        segment_height::Int32 = by - ay 
+        y::Int32 = ay
+
+        while y <= by 
+            x1::Int32 = ax + f32_to_i32(((Float32(cx) - Float32(ax))*(Float32(y) - Float32(ay)) / Float32(total_height)))
+            x2::Int32 = ax + f32_to_i32(((Float32(bx) - Float32(ax))*(Float32(y) - Float32(ay)) / Float32(segment_height)));
+            x = min(x1, x2)
+            while (x< max(x1,x2))  # draw a horizontal line
+                put_pixel(x, y, color)
+
+                x += Int32(1)
+            end
+
+            y += Int32(1)
+        end
+    end
+
     return
 end
 

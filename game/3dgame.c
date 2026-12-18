@@ -157,7 +157,11 @@ void game_draw() {
     put_pixel(bx, by, 255, 255, 255, 255);
     put_pixel(cx, cy, 255, 255, 255, 255);
     */
-    wire_model_draw(yaw, pitch, view_distance, view_scale);
+
+    triangle(  7, 45, 35, 100, 45,  60, 255, 0, 0, 255);
+    triangle(120, 35, 90,   5, 45, 110, 255, 255, 255, 255);
+    triangle(115, 83, 80,  90, 85, 120, 0, 255, 0, 255);
+    //wire_model_draw(yaw, pitch, view_distance, view_scale);
 }
 
 void game_key_released(int key) {
