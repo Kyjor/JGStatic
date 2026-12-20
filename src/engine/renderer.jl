@@ -25,6 +25,25 @@ end
     return Ptr{UInt32}(Ptr{UInt8}(pixels) + Int(index) * 4)
 end
 
+@inline function _put_pixel_unchecked(pixels::Ptr{UInt32}, w::Int32, x::Int32, y::Int32, color::UInt32)
+    unsafe_store!(fb_pixel_ptr(pixels, y * w + x), color)
+    return nothing
+end
+
+@inline function _store_u32x4(ptr::Ptr{UInt32}, color::UInt32)
+    Base.llvmcall(("""
+        define void @main(i32* %ptr, i32 %color) {
+        entry:
+            %v0 = insertelement <4 x i32> undef, i32 %color, i32 0
+            %v = shufflevector <4 x i32> %v0, <4 x i32> undef, <4 x i32> zeroinitializer
+            %vptr = bitcast i32* %ptr to <4 x i32>*
+            store <4 x i32> %v, <4 x i32>* %vptr, align 4
+            ret void
+        }
+    """, "main"), Cvoid, Tuple{Ptr{UInt32}, UInt32}, ptr, color)
+    return nothing
+end
+
 function open_window(name::Ptr{UInt8})::Int32
     width::Int32 = Int32(64)
     height::Int32 = Int32(64)
@@ -142,41 +161,108 @@ function line(ax::Int32, ay::Int32, bx::Int32, by::Int32, r::Int32, g::Int32, b:
     return
 end
 
-function triangle(ax::Int32, ay::Int32, bx::Int32, by::Int32, cx::Int32, cy::Int32, r::Int32, g::Int32, b::Int32, a::Int32)
-    if ay > by
-        ax, bx = bx, ax
-        ay, by = by, ay
-    end
-    if ay > cy
-        ax, cx = cx, ax
-        ay, cy = cy, ay
-    end
-    if by > cy
-        bx, cx = cx, bx
-        by, cy = cy, by
-    end
+# function triangle(ax::Int32, ay::Int32, bx::Int32, by::Int32, cx::Int32, cy::Int32, r::Int32, g::Int32, b::Int32, a::Int32)
+#     if ay > by
+#         ax, bx = bx, ax
+#         ay, by = by, ay
+#     end
+#     if ay > cy
+#         ax, cx = cx, ax
+#         ay, cy = cy, ay
+#     end
+#     if by > cy
+#         bx, cx = cx, bx
+#         by, cy = cy, by
+#     end
     
-    total_height::Int32 = cy - ay
+#     total_height::Int32 = cy - ay
 
+#     color::UInt32 = pack_argb(color_u8(a), color_u8(r), color_u8(g), color_u8(b))
+
+#     segment_height::Int32 = Int32(0)
+#     x::Int32 = Int32(0)
+#     y::Int32 = Int32(0)
+#     x1::Int32 = Int32(0)
+#     x2::Int32 = Int32(0)
+#     if ay != by 
+#         segment_height = by - ay 
+#         y = ay
+
+#         while y <= by 
+#             x1 = ax + f32_to_i32(((Float32(cx) - Float32(ax))*(Float32(y) - Float32(ay)) / Float32(total_height)))
+#             x2 = ax + f32_to_i32(((Float32(bx) - Float32(ax))*(Float32(y) - Float32(ay)) / Float32(segment_height)));
+#             x = min(x1, x2)
+#             while (x< max(x1,x2))  # draw a horizontal line
+#                 put_pixel(x, y, color)
+
+#                 x += Int32(1)
+#             end
+
+#             y += Int32(1)
+#         end
+#     end
+
+#     if by != cy 
+#         segment_height = cy - by 
+#         y = by
+
+#         while y <= cy 
+#             x1 = ax + f32_to_i32(((Float32(cx) - Float32(ax))*(Float32(y) - Float32(ay)) / Float32(total_height)))
+#             x2 = bx + f32_to_i32(((Float32(cx) - Float32(bx))*(Float32(y) - Float32(by)) / Float32(segment_height)));
+#             x = min(x1, x2)
+#             while (x< max(x1,x2))  # draw a horizontal line
+#                 put_pixel(x, y, color)
+
+#                 x += Int32(1)
+#             end
+
+#             y += Int32(1)
+#         end
+#     end
+
+#     return
+# end
+
+function triangle(ax::Int32, ay::Int32, bx::Int32, by::Int32, cx::Int32, cy::Int32, r::Int32, g::Int32, b::Int32, a::Int32)
+    fb::Ptr{SoftFramebuffer} = llvm_get_framebuffer()
+    if fb == Ptr{SoftFramebuffer}(C_NULL)
+        return
+    end
+    pixels::Ptr{UInt32} = fb.pixels
+    if pixels == Ptr{UInt32}(C_NULL)
+        return
+    end
+    width::Int32 = fb.width
+    height::Int32 = fb.height
     color::UInt32 = pack_argb(color_u8(a), color_u8(r), color_u8(g), color_u8(b))
-    if ay != by 
-        segment_height::Int32 = by - ay 
-        y::Int32 = ay
 
-        while y <= by 
-            x1::Int32 = ax + f32_to_i32(((Float32(cx) - Float32(ax))*(Float32(y) - Float32(ay)) / Float32(total_height)))
-            x2::Int32 = ax + f32_to_i32(((Float32(bx) - Float32(ax))*(Float32(y) - Float32(ay)) / Float32(segment_height)));
-            x = min(x1, x2)
-            while (x< max(x1,x2))  # draw a horizontal line
-                put_pixel(x, y, color)
+    bbminx::Int32 = min(min(ax, bx), cx)
+    bbminy::Int32 = min(min(ay, by), cy)
+    bbmaxx::Int32 = max(max(ax, bx), cx)
+    bbmaxy::Int32 = max(max(ay, by), cy)
 
-                x += Int32(1)
-            end
+    # Clamp once so the inner loop can skip bounds checks.
+    x_start::Int32 = max(Int32(0), bbminx)
+    x_end::Int32 = min(width - Int32(1), bbmaxx)
+    y_start::Int32 = max(Int32(0), bbminy)
+    y_end::Int32 = min(height - Int32(1), bbmaxy)
+    if x_start > x_end || y_start > y_end
+        return
+    end
 
-            y += Int32(1)
+    len::Int = Int(x_end - x_start) + 1
+    for y in y_start:y_end
+        row_ptr::Ptr{UInt32} = fb_pixel_ptr(pixels, y * width + x_start)
+        i::Int = 0
+        while i + 4 <= len
+            _store_u32x4(row_ptr + i * 4, color)
+            i += 4
+        end
+        while i < len
+            unsafe_store!(row_ptr, color, i + 1)
+            i += 1
         end
     end
-
     return
 end
 
