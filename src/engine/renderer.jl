@@ -44,9 +44,23 @@ end
     return nothing
 end
 
+@inline function _store_u32x8(ptr::Ptr{UInt32}, color::UInt32)
+    Base.llvmcall(("""
+        define void @main(i32* %ptr, i32 %color) {
+        entry:
+            %v0 = insertelement <8 x i32> undef, i32 %color, i32 0
+            %v = shufflevector <8 x i32> %v0, <8 x i32> undef, <8 x i32> zeroinitializer
+            %vptr = bitcast i32* %ptr to <8 x i32>*
+            store <8 x i32> %v, <8 x i32>* %vptr, align 4
+            ret void
+        }
+    """, "main"), Cvoid, Tuple{Ptr{UInt32}, UInt32}, ptr, color)
+    return nothing
+end
+
 function open_window(name::Ptr{UInt8})::Int32
-    width::Int32 = Int32(64)
-    height::Int32 = Int32(64)
+    width::Int32 = Int32(640)
+    height::Int32 = Int32(640)
     scene::Ptr{Scene} = llvm_get_scene()
     if scene != Ptr{Scene}(C_NULL)
         cam::SceneCamera = scene.camera
@@ -254,6 +268,10 @@ function triangle(ax::Int32, ay::Int32, bx::Int32, by::Int32, cx::Int32, cy::Int
     for y in y_start:y_end
         row_ptr::Ptr{UInt32} = fb_pixel_ptr(pixels, y * width + x_start)
         i::Int = 0
+        while i + 8 <= len
+            _store_u32x8(row_ptr + i * 4, color)
+            i += 8
+        end
         while i + 4 <= len
             _store_u32x4(row_ptr + i * 4, color)
             i += 4
