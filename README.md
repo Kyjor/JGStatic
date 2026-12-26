@@ -1,5 +1,7 @@
 # JGStatic
 
+C game framework. See `docs/framework.md` for the public API, the 2D template in `game/template.c`, and the 3D viewer in `game/3dgame.c`.
+
 ## Globals
 
 StaticCompiler compiles each exported function into its own object file, so a Julia `global` is not shared. Put one LLVM global in a slot function and list that function in `src/functions_table.jl`. That object file owns the storage.

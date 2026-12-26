@@ -207,7 +207,14 @@ println("\n🔨 Bundling native library (Julia .o + jg_static_runtime.c, no SDL)
 runtime_c = joinpath(STATIC_ROOT, "jg_static_runtime.c")
 runtime_o = joinpath(output_dir, "jg_static_runtime.o")
 println(" Compiling jg_static_runtime.c...")
-run_cmd("gcc", ["-c", "-O3", "-fPIC", "-o", runtime_o, runtime_c])
+runtime_flags = ["-c", "-O3", "-fPIC", "-o", runtime_o, runtime_c]
+if isdir("/opt/homebrew/include/SDL2")
+    push!(runtime_flags, "-I/opt/homebrew/include")
+    push!(runtime_flags, "-I/opt/homebrew/include/SDL2")
+elseif isdir("/usr/include/SDL2")
+    push!(runtime_flags, "-I/usr/include/SDL2")
+end
+run_cmd("gcc", runtime_flags)
 
 if Sys.iswindows()
     clang = resolve_windows_clang()

@@ -61,15 +61,32 @@ end
 function open_window(name::Ptr{UInt8})::Int32
     width::Int32 = Int32(640)
     height::Int32 = Int32(640)
-    scene::Ptr{Scene} = llvm_get_scene()
-    if scene != Ptr{Scene}(C_NULL)
-        cam::SceneCamera = scene.camera
-        if cam.present == Int32(1) && cam.sx > 0.0 && cam.sy > 0.0
-            width = f64_to_i32(cam.sx)
-            height = f64_to_i32(cam.sy)
+    api::Ptr{ApiState} = api_state()
+    if api != Ptr{ApiState}(C_NULL) && api.sized != Int32(0)
+        width = api.want_w
+        height = api.want_h
+    else
+        scene::Ptr{Scene} = llvm_get_scene()
+        if scene != Ptr{Scene}(C_NULL)
+            cam::SceneCamera = scene.camera
+            if cam.present == Int32(1) && cam.sx > 0.0 && cam.sy > 0.0
+                width = f64_to_i32(cam.sx)
+                height = f64_to_i32(cam.sy)
+            end
         end
     end
-    window::Ptr{SDL_Window} = llvm_SDL_CreateWindow(name, Int32(0), Int32(0), width, height, UInt32(0))
+    window_name::Ptr{UInt8} = name
+    if api != Ptr{ApiState}(C_NULL) && api.title != Ptr{UInt8}(C_NULL)
+        window_name = api.title
+    end
+    if api != Ptr{ApiState}(C_NULL) && api.vsync != Int32(0)
+        hint_name::Ptr{UInt8} = str_ptr(w"SDL_RENDER_VSYNC")
+        hint_value::Ptr{UInt8} = str_ptr(w"1")
+        llvm_SDL_SetHint(hint_name, hint_value)
+        wasm_free(hint_name)
+        wasm_free(hint_value)
+    end
+    window::Ptr{SDL_Window} = llvm_SDL_CreateWindow(window_name, Int32(0), Int32(0), width, height, UInt32(0x00000020))
     if window == Ptr{SDL_Window}(C_NULL)
         printf(c"Failed to create window\n")
         msg_ptr = wasm_malloc(UInt32(100))
@@ -84,6 +101,9 @@ function open_window(name::Ptr{UInt8})::Int32
         printf(c"Failed to create renderer\n")
     end
     llvm_set_renderer(renderer)
+    if api != Ptr{ApiState}(C_NULL)
+        api.window = window
+    end
 
     nbytes::UInt32 = unsafe_trunc(UInt32, width * height) * UInt32(4)
     pixels::Ptr{UInt32} = Ptr{UInt32}(wasm_malloc(nbytes))
@@ -96,6 +116,9 @@ function open_window(name::Ptr{UInt8})::Int32
     )
     fb::Ptr{SoftFramebuffer} = Ptr{SoftFramebuffer}(wasm_malloc(UInt32(sizeof(SoftFramebuffer))))
     unsafe_store!(fb, SoftFramebuffer(pixels, texture, width, height))
+    if texture != Ptr{SDL_Texture}(C_NULL)
+        llvm_SDL_SetTextureBlendMode(texture, UInt32(SDL_BLENDMODE_BLEND))
+    end
     llvm_set_framebuffer(fb)
 
     return Int32(-1)
@@ -237,6 +260,50 @@ end
 #     return
 # end
 
+function triangle_edge(ax::Int32, ay::Int32, bx::Int32, by::Int32, px::Int32, py::Int32)::Int32
+    return (px - ax) * (by - ay) - (py - ay) * (bx - ax)
+end
+
+function triangle_area(ax::Int32, ay::Int32, bx::Int32, by::Int32, cx::Int32, cy::Int32)::Int32
+    return triangle_edge(ax, ay, bx, by, cx, cy)
+end
+
+function triangle_covers(ax::Int32, ay::Int32, bx::Int32, by::Int32, cx::Int32, cy::Int32, px::Int32, py::Int32, area::Int32)::Int32
+    w0::Int32 = triangle_edge(bx, by, cx, cy, px, py)
+    w1::Int32 = triangle_edge(cx, cy, ax, ay, px, py)
+    w2::Int32 = triangle_edge(ax, ay, bx, by, px, py)
+    if area > Int32(0)
+        if w0 >= Int32(0) && w1 >= Int32(0) && w2 >= Int32(0)
+            return Int32(1)
+        end
+    elseif w0 <= Int32(0) && w1 <= Int32(0) && w2 <= Int32(0)
+        return Int32(1)
+    end
+    return Int32(0)
+end
+
+function fill_span(pixels::Ptr{UInt32}, width::Int32, y::Int32, x0::Int32, x1::Int32, color::UInt32)
+    if x1 <= x0
+        return
+    end
+    row_ptr::Ptr{UInt32} = fb_pixel_ptr(pixels, y * width + x0)
+    len::Int = Int(x1 - x0)
+    i::Int = 0
+    while i + 8 <= len
+        _store_u32x8(row_ptr + i * 4, color)
+        i += 8
+    end
+    while i + 4 <= len
+        _store_u32x4(row_ptr + i * 4, color)
+        i += 4
+    end
+    while i < len
+        unsafe_store!(row_ptr, color, i + 1)
+        i += 1
+    end
+    return
+end
+
 function triangle(ax::Int32, ay::Int32, bx::Int32, by::Int32, cx::Int32, cy::Int32, r::Int32, g::Int32, b::Int32, a::Int32)
     fb::Ptr{SoftFramebuffer} = llvm_get_framebuffer()
     if fb == Ptr{SoftFramebuffer}(C_NULL)
@@ -244,6 +311,10 @@ function triangle(ax::Int32, ay::Int32, bx::Int32, by::Int32, cx::Int32, cy::Int
     end
     pixels::Ptr{UInt32} = fb.pixels
     if pixels == Ptr{UInt32}(C_NULL)
+        return
+    end
+    area::Int32 = triangle_area(ax, ay, bx, by, cx, cy)
+    if area == Int32(0)
         return
     end
     width::Int32 = fb.width
@@ -255,7 +326,6 @@ function triangle(ax::Int32, ay::Int32, bx::Int32, by::Int32, cx::Int32, cy::Int
     bbmaxx::Int32 = max(max(ax, bx), cx)
     bbmaxy::Int32 = max(max(ay, by), cy)
 
-    # Clamp once so the inner loop can skip bounds checks.
     x_start::Int32 = max(Int32(0), bbminx)
     x_end::Int32 = min(width - Int32(1), bbmaxx)
     y_start::Int32 = max(Int32(0), bbminy)
@@ -264,22 +334,18 @@ function triangle(ax::Int32, ay::Int32, bx::Int32, by::Int32, cx::Int32, cy::Int
         return
     end
 
-    len::Int = Int(x_end - x_start) + 1
-    for y in y_start:y_end
-        row_ptr::Ptr{UInt32} = fb_pixel_ptr(pixels, y * width + x_start)
-        i::Int = 0
-        while i + 8 <= len
-            _store_u32x8(row_ptr + i * 4, color)
-            i += 8
+    y::Int32 = y_start
+    while y <= y_end
+        x::Int32 = x_start
+        while x <= x_end && triangle_covers(ax, ay, bx, by, cx, cy, x, y, area) == Int32(0)
+            x += Int32(1)
         end
-        while i + 4 <= len
-            _store_u32x4(row_ptr + i * 4, color)
-            i += 4
+        span0::Int32 = x
+        while x <= x_end && triangle_covers(ax, ay, bx, by, cx, cy, x, y, area) == Int32(1)
+            x += Int32(1)
         end
-        while i < len
-            unsafe_store!(row_ptr, color, i + 1)
-            i += 1
-        end
+        fill_span(pixels, width, y, span0, x, color)
+        y += Int32(1)
     end
     return
 end
@@ -301,7 +367,17 @@ function render_clear()
         end
     end
 
-    clear_color::UInt32 = pack_argb(alpha, red, green, blue)
+    api::Ptr{ApiState} = llvm_get_api()
+    fb_alpha::UInt8 = UInt8(0)
+    if api != Ptr{ApiState}(C_NULL) && api.clear_set != Int32(0)
+        clear_color_api::UInt32 = api.clear_color
+        red = UInt8((clear_color_api >> 16) & UInt32(255))
+        green = UInt8((clear_color_api >> 8) & UInt32(255))
+        blue = UInt8(clear_color_api & UInt32(255))
+        alpha = UInt8((clear_color_api >> 24) & UInt32(255))
+        fb_alpha = alpha
+    end
+    clear_color::UInt32 = pack_argb(fb_alpha, red, green, blue)
     if fb != Ptr{SoftFramebuffer}(C_NULL)
         pixels::Ptr{UInt32} = fb.pixels
         n::Int32 = fb.width * fb.height
@@ -317,8 +393,43 @@ function render_clear()
     llvm_SDL_RenderClear(renderer)
 end
 
+function framebuffer_resize(width::Int32, height::Int32)
+    fb::Ptr{SoftFramebuffer} = llvm_get_framebuffer()
+    renderer::Ptr{SDL_Renderer} = llvm_get_renderer()
+    if fb == Ptr{SoftFramebuffer}(C_NULL) || renderer == Ptr{SDL_Renderer}(C_NULL)
+        return
+    end
+    if width <= Int32(0) || height <= Int32(0)
+        return
+    end
+    if fb.width == width && fb.height == height
+        return
+    end
+    if fb.pixels != Ptr{UInt32}(C_NULL)
+        wasm_free(Ptr{Cvoid}(fb.pixels))
+    end
+    if fb.texture != Ptr{SDL_Texture}(C_NULL)
+        llvm_SDL_DestroyTexture(fb.texture)
+    end
+    nbytes::UInt32 = unsafe_trunc(UInt32, width * height) * UInt32(4)
+    pixels::Ptr{UInt32} = Ptr{UInt32}(wasm_malloc(nbytes))
+    texture::Ptr{SDL_Texture} = llvm_SDL_CreateTexture(
+        renderer,
+        UInt32(SDL_PIXELFORMAT_ARGB8888),
+        Int32(SDL_TEXTUREACCESS_STREAMING),
+        width,
+        height,
+    )
+    unsafe_store!(fb, SoftFramebuffer(pixels, texture, width, height))
+    if texture != Ptr{SDL_Texture}(C_NULL)
+        llvm_SDL_SetTextureBlendMode(texture, UInt32(SDL_BLENDMODE_BLEND))
+    end
+    return
+end
+
 function render_present()
     renderer = llvm_get_renderer()
+    draw()
     fb::Ptr{SoftFramebuffer} = llvm_get_framebuffer()
     if fb != Ptr{SoftFramebuffer}(C_NULL)
         texture::Ptr{SDL_Texture} = fb.texture
@@ -329,6 +440,7 @@ function render_present()
             llvm_SDL_RenderCopy(renderer, texture, Ptr{SDL_Rect}(C_NULL), Ptr{SDL_Rect}(C_NULL))
         end
     end
+    draw_fps()
     llvm_SDL_RenderPresent(renderer)
 end
 

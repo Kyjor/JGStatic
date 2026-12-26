@@ -5,6 +5,8 @@ include("entity.jl")
 include("physics.jl")
 include("sprite.jl")
 include("fps.jl")
+include("framework_llvm.jl")
+include("framework.jl")
 
 function init()::Int32
     init_flags::UInt32 = UInt32(SDL_INIT_VIDEO) | UInt32(SDL_INIT_AUDIO)
@@ -18,6 +20,8 @@ function init()::Int32
     if llvm_Mix_OpenAudio(Int32(44100), UInt16(0x8010), Int32(2), Int32(2048)) != Int32(0)
         return Int32(-1)
     end
+    llvm_TTF_Init()
+    api_state()
     return Int32(0)
 end
 
@@ -30,13 +34,14 @@ end
 # Desktop stays in the loop. The browser calls this once per animation frame.
 function game_loop()::Int32
     if !JG_TARGET_WASM || llvm_clock_get() == UInt64(0)
-        load()
-        llvm_game_load()
+        llvm_game_configure()
         if init() != Int32(0)
             return Int32(-1)
         end
+        load()
         open_window(str_ptr(w"Test"))
-        #prepare_sprites()
+        prepare_sprites()
+        llvm_game_load()
         llvm_clock_set(llvm_SDL_GetPerformanceCounter())
     end
 
@@ -57,6 +62,7 @@ function game_loop()::Int32
         if last != UInt64(0) && freq != UInt64(0) && now > last
             dt = Float64(now - last) / Float64(freq)
         end
+        api_note_frame(dt)
         llvm_game_update(dt)
 
         # update physics
@@ -64,9 +70,7 @@ function game_loop()::Int32
         llvm_game_late_update()
 
         # draw game
-        draw()
         llvm_game_draw()
-        draw_fps()
 
         render_present()
        # delay()

@@ -212,6 +212,7 @@ function physics_step(dt::Float64)
         resolve_contacts(scene)
         iter += Int32(1)
     end
+    api_scan_collisions(scene)
     return
 end
 
