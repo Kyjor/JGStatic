@@ -86,7 +86,20 @@ function open_window(name::Ptr{UInt8})::Int32
         wasm_free(hint_name)
         wasm_free(hint_value)
     end
-    window::Ptr{SDL_Window} = llvm_SDL_CreateWindow(window_name, Int32(0), Int32(0), width, height, UInt32(0x00000020))
+    window_flags::UInt32 = UInt32(0x00000020)
+    if JG_USE_GPU && !JG_USE_BGFX
+        llvm_SDL_GL_SetAttribute(UInt32(17), Int32(3))
+        llvm_SDL_GL_SetAttribute(UInt32(18), Int32(3))
+        llvm_SDL_GL_SetAttribute(UInt32(21), Int32(1))
+        llvm_SDL_GL_SetAttribute(UInt32(20), Int32(2))
+        llvm_SDL_GL_SetAttribute(UInt32(5), Int32(1))
+        llvm_SDL_GL_SetAttribute(UInt32(6), Int32(24))
+        window_flags = UInt32(0x00000002)
+    end
+    if JG_TARGET_WASM
+        llvm_jg_web_set_canvas_size(width, height)
+    end
+    window::Ptr{SDL_Window} = llvm_SDL_CreateWindow(window_name, Int32(0), Int32(0), width, height, window_flags)
     if window == Ptr{SDL_Window}(C_NULL)
         printf(c"Failed to create window\n")
         msg_ptr = wasm_malloc(UInt32(100))
@@ -95,10 +108,17 @@ function open_window(name::Ptr{UInt8})::Int32
         wasm_free(Ptr{Cvoid}(msg_ptr))
     end
 
-    flags::UInt32 = UInt32(SDL_RENDERER_ACCELERATED) #| UInt32(SDL_RENDERER_PRESENTVSYNC)
-    renderer::Ptr{SDL_Renderer} = llvm_SDL_CreateRenderer(window, Int32(-1), flags)
-    if renderer == Ptr{SDL_Renderer}(C_NULL)
-        printf(c"Failed to create renderer\n")
+    renderer::Ptr{SDL_Renderer} = Ptr{SDL_Renderer}(C_NULL)
+    if JG_USE_GPU
+        if llvm_jg_gpu_init(Ptr{Cvoid}(window)) != Int32(0)
+            printf(c"Failed to create GPU context\n")
+        end
+    else
+        flags::UInt32 = UInt32(SDL_RENDERER_ACCELERATED) #| UInt32(SDL_RENDERER_PRESENTVSYNC)
+        renderer = llvm_SDL_CreateRenderer(window, Int32(-1), flags)
+        if renderer == Ptr{SDL_Renderer}(C_NULL)
+            printf(c"Failed to create renderer\n")
+        end
     end
     llvm_set_renderer(renderer)
     if api != Ptr{ApiState}(C_NULL)
@@ -107,13 +127,16 @@ function open_window(name::Ptr{UInt8})::Int32
 
     nbytes::UInt32 = unsafe_trunc(UInt32, width * height) * UInt32(4)
     pixels::Ptr{UInt32} = Ptr{UInt32}(wasm_malloc(nbytes))
-    texture::Ptr{SDL_Texture} = llvm_SDL_CreateTexture(
-        renderer,
-        UInt32(SDL_PIXELFORMAT_ARGB8888),
-        Int32(SDL_TEXTUREACCESS_STREAMING),
-        width,
-        height,
-    )
+    texture::Ptr{SDL_Texture} = Ptr{SDL_Texture}(C_NULL)
+    if !JG_USE_GPU
+        texture = llvm_SDL_CreateTexture(
+            renderer,
+            UInt32(SDL_PIXELFORMAT_ARGB8888),
+            Int32(SDL_TEXTUREACCESS_STREAMING),
+            width,
+            height,
+        )
+    end
     fb::Ptr{SoftFramebuffer} = Ptr{SoftFramebuffer}(wasm_malloc(UInt32(sizeof(SoftFramebuffer))))
     unsafe_store!(fb, SoftFramebuffer(pixels, texture, width, height))
     if texture != Ptr{SDL_Texture}(C_NULL)
@@ -378,6 +401,9 @@ function render_clear()
         fb_alpha = alpha
     end
     clear_color::UInt32 = pack_argb(fb_alpha, red, green, blue)
+    if JG_USE_GPU
+        clear_color = UInt32(0)
+    end
     if fb != Ptr{SoftFramebuffer}(C_NULL)
         pixels::Ptr{UInt32} = fb.pixels
         n::Int32 = fb.width * fb.height
@@ -413,13 +439,16 @@ function framebuffer_resize(width::Int32, height::Int32)
     end
     nbytes::UInt32 = unsafe_trunc(UInt32, width * height) * UInt32(4)
     pixels::Ptr{UInt32} = Ptr{UInt32}(wasm_malloc(nbytes))
-    texture::Ptr{SDL_Texture} = llvm_SDL_CreateTexture(
-        renderer,
-        UInt32(SDL_PIXELFORMAT_ARGB8888),
-        Int32(SDL_TEXTUREACCESS_STREAMING),
-        width,
-        height,
-    )
+    texture::Ptr{SDL_Texture} = Ptr{SDL_Texture}(C_NULL)
+    if !JG_USE_GPU
+        texture = llvm_SDL_CreateTexture(
+            renderer,
+            UInt32(SDL_PIXELFORMAT_ARGB8888),
+            Int32(SDL_TEXTUREACCESS_STREAMING),
+            width,
+            height,
+        )
+    end
     unsafe_store!(fb, SoftFramebuffer(pixels, texture, width, height))
     if texture != Ptr{SDL_Texture}(C_NULL)
         llvm_SDL_SetTextureBlendMode(texture, UInt32(SDL_BLENDMODE_BLEND))
@@ -428,6 +457,16 @@ function framebuffer_resize(width::Int32, height::Int32)
 end
 
 function render_present()
+    if JG_USE_GPU
+        fb_gpu::Ptr{SoftFramebuffer} = llvm_get_framebuffer()
+        draw_fps()
+        if fb_gpu != Ptr{SoftFramebuffer}(C_NULL) && fb_gpu.pixels != Ptr{UInt32}(C_NULL)
+            llvm_jg_gpu_present(Ptr{Cvoid}(fb_gpu.pixels), fb_gpu.width, fb_gpu.height)
+        else
+            llvm_jg_gpu_present(Ptr{Cvoid}(C_NULL), Int32(0), Int32(0))
+        end
+        return
+    end
     renderer = llvm_get_renderer()
     draw()
     fb::Ptr{SoftFramebuffer} = llvm_get_framebuffer()

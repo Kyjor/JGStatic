@@ -432,8 +432,12 @@ function graphics_clear(r::Int32, g::Int32, b::Int32, a::Int32)
     end
     n::Int32 = fb.width * fb.height
     i::Int32 = Int32(0)
+    fill::UInt32 = color
+    if JG_USE_GPU
+        fill = UInt32(0)
+    end
     while i < n
-        unsafe_store!(fb_pixel_ptr(fb.pixels, i), color)
+        unsafe_store!(fb_pixel_ptr(fb.pixels, i), fill)
         i += Int32(1)
     end
     return

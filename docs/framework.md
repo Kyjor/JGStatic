@@ -98,6 +98,7 @@ render3d_light(2, 3, 2);
 render3d_set_shading(JG_SHADE_NORMAL);
 render3d_set_shadows(1);
 render3d_set_occlusion(1);
+render3d_set_threads(0);
 render3d_begin();
 render3d_draw_floor(-1.15, 4);
 render3d_draw(model);
@@ -106,9 +107,27 @@ render3d_end();
 
 Shading modes are `JG_SHADE_FLAT`, `JG_SHADE_PHONG`, `JG_SHADE_TEXTURED`, `JG_SHADE_NORMAL`, and `JG_SHADE_TOON`. Missing normals and UVs are filled in on load. Faces are oriented so back-face culling matches the camera.
 
+`render3d_set_threads(count)` sets the software raster thread count. `0` uses the machine core count. `1` keeps the rasterizer on the calling thread.
+
 `wire_model_draw` and `wire_model_draw_filled` remain for the earlier wireframe and flat-triangle path.
 
 `game/3dgame.c` is the viewer. Arrow keys or WASD orbit, Z/X zoom, Q/E change models, 1–5 change shading, T toggles shadows, and O toggles ambient occlusion.
+
+The default library rasterizes in software. A separate GPU build uses OpenGL and the same C API:
+
+```sh
+julia --project=. compile_library.jl desktop-gpu
+```
+
+Link the viewer against `lib_desktop_gpu` and name the binary `3dgame_gpu`. The software library in `lib_desktop` is unchanged.
+
+The bgfx build is the desktop renderer meant to compile onward to the browser:
+
+```sh
+julia --project=. compile_library.jl desktop-bgfx
+```
+
+Link the viewer against `lib_desktop_bgfx` and name the binary `3dgame_bgfx`.
 
 ## Math and system
 

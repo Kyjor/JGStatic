@@ -19,10 +19,18 @@ else
 fi
 
 echo "Using: ${JULIA_CMD[*]} ($("${JULIA_CMD[@]}" --version))"
+if [[ "${1:-}" == "3d" ]]; then
+    export GAME=game/3dgame.c
+fi
+
 echo "=== compile_library.jl web ==="
 "${JULIA_CMD[@]}" --project=. compile_library.jl web
 
 echo ""
-echo "✅ Web build complete. Serve and open index.html:"
+echo "✅ Web build complete. Serve and open:"
 echo "   python3 -m http.server"
-echo "   http://localhost:8000/index.html"
+if [[ "${GAME:-}" == *3dgame.c ]]; then
+    echo "   http://localhost:8000/index_3d.html"
+else
+    echo "   http://localhost:8000/index.html"
+fi

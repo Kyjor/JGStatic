@@ -121,9 +121,121 @@ function draw_digit(renderer::Ptr{SDL_Renderer}, rect::Ptr{SDL_Rect}, digit::Int
     return
 end
 
+function fps_put(fb::Ptr{SoftFramebuffer}, x::Int32, y::Int32, color::UInt32)
+    if x < Int32(0) || y < Int32(0) || x >= fb.width || y >= fb.height
+        return
+    end
+    unsafe_store!(fb_pixel_ptr(fb.pixels, y * fb.width + x), color)
+    return
+end
+
+function draw_fps_overlay()
+    counter::Ptr{FpsCounter} = fps_counter()
+    fb::Ptr{SoftFramebuffer} = llvm_get_framebuffer()
+    if counter == Ptr{FpsCounter}(C_NULL) || fb == Ptr{SoftFramebuffer}(C_NULL) || fb.pixels == Ptr{UInt32}(C_NULL)
+        return
+    end
+    state::FpsCounter = unsafe_load(counter)
+    now::UInt32 = llvm_SDL_GetTicks()
+    frames::Int32 = state.frames + Int32(1)
+    shown::Int32 = state.shown
+    ready::Int32 = state.ready
+    last_ms::UInt32 = state.last_ms
+    elapsed::UInt32 = now - last_ms
+    if elapsed >= UInt32(500)
+        shown = unsafe_trunc(Int32, udiv_u32(unsafe_trunc(UInt32, frames) * UInt32(1000), elapsed))
+        if shown > Int32(999)
+            shown = Int32(999)
+        end
+        if shown < Int32(0)
+            shown = Int32(0)
+        end
+        frames = Int32(0)
+        last_ms = now
+        ready = Int32(1)
+    end
+    unsafe_store!(counter, FpsCounter(last_ms, frames, shown, ready, state.rect, state.size_buf))
+    if ready == Int32(0)
+        return
+    end
+    scale::Int32 = Int32(3)
+    margin::Int32 = Int32(8)
+    pad::Int32 = Int32(4)
+    count::Int32 = Int32(1)
+    if shown >= Int32(100)
+        count = Int32(3)
+    elseif shown >= Int32(10)
+        count = Int32(2)
+    end
+    digit_w::Int32 = Int32(3) * scale
+    gap::Int32 = scale
+    block_w::Int32 = count * digit_w + (count - Int32(1)) * gap
+    block_h::Int32 = Int32(5) * scale
+    x0::Int32 = fb.width - margin - block_w
+    y0::Int32 = margin
+    y::Int32 = y0 - pad
+    while y < y0 + block_h + pad
+        x::Int32 = x0 - pad
+        while x < x0 + block_w + pad
+            fps_put(fb, x, y, pack_argb(UInt8(255), UInt8(0), UInt8(0), UInt8(0)))
+            x += Int32(1)
+        end
+        y += Int32(1)
+    end
+    digits::Int32 = Int32(0)
+    while digits < count
+        digit::Int32 = shown
+        if count == Int32(3)
+            if digits == Int32(0)
+                digit = div(shown, Int32(100))
+            elseif digits == Int32(1)
+                digit = rem(div(shown, Int32(10)), Int32(10))
+            else
+                digit = rem(shown, Int32(10))
+            end
+        elseif count == Int32(2)
+            if digits == Int32(0)
+                digit = div(shown, Int32(10))
+            else
+                digit = rem(shown, Int32(10))
+            end
+        else
+            digit = rem(shown, Int32(10))
+        end
+        bits::UInt32 = digit_bits(digit)
+        row::Int32 = Int32(0)
+        dx::Int32 = x0 + digits * (digit_w + gap)
+        while row < Int32(5)
+            col::Int32 = Int32(0)
+            while col < Int32(3)
+                shift::UInt32 = UInt32(row * Int32(3) + col)
+                if (bits & (UInt32(1) << shift)) != UInt32(0)
+                    py::Int32 = Int32(0)
+                    while py < scale
+                        px::Int32 = Int32(0)
+                        while px < scale
+                            fps_put(fb, dx + col * scale + px, y0 + row * scale + py, pack_argb(UInt8(255), UInt8(255), UInt8(255), UInt8(255)))
+                            px += Int32(1)
+                        end
+                        py += Int32(1)
+                    end
+                end
+                col += Int32(1)
+            end
+            row += Int32(1)
+        end
+        digits += Int32(1)
+    end
+    return
+end
+
 function draw_fps()
     renderer::Ptr{SDL_Renderer} = llvm_get_renderer()
     counter::Ptr{FpsCounter} = fps_counter()
+    if JG_USE_GPU
+        draw_fps_overlay()
+        return
+    end
     if renderer == Ptr{SDL_Renderer}(C_NULL) || counter == Ptr{FpsCounter}(C_NULL)
         return
     end

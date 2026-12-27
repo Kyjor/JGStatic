@@ -1,3 +1,15 @@
+function llvm_jg_web_set_canvas_size(w::Int32, h::Int32)
+    Base.llvmcall(("""
+                   declare void @jg_web_set_canvas_size(i32, i32) nounwind
+                   define void @main(i32 %w, i32 %h) {
+                       entry:
+                       call void @jg_web_set_canvas_size(i32 %w, i32 %h)
+                       ret void
+                       }
+                       """, "main"), Cvoid, Tuple{Int32, Int32}, w, h)
+    return
+end
+
 function call_print_string(ptr::Ptr{UInt8})::Int32
     Base.llvmcall(("""
                    declare i32 @print_string(i8*) nounwind
@@ -11,11 +23,12 @@ end
 
 function wasm_malloc(size::UInt32)::Ptr{Cvoid}
     Base.llvmcall(("""
-                   declare noalias i8* @malloc(i32) nounwind
+                   declare noalias i8* @malloc(i64) nounwind
 
                    define i8* @my_malloc(i32 %size) {
                        entry:
-                       %ptr = call noalias i8* @malloc(i32 %size)
+                       %wide = zext i32 %size to i64
+                       %ptr = call noalias i8* @malloc(i64 %wide)
                        ret i8* %ptr
                        }
                        """, "my_malloc"), Ptr{Cvoid}, Tuple{UInt32}, size)

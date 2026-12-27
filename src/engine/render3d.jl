@@ -1,4 +1,6 @@
 const RENDER3D_QUEUE_CAP = Int32(16)
+const RENDER3D_TRI_CAP = Int32(65536)
+const RENDER3D_MAX_THREADS = Int32(16)
 const JG_SHADE_FLAT = Int32(0)
 const JG_SHADE_PHONG = Int32(1)
 const JG_SHADE_TEXTURED = Int32(2)
@@ -21,6 +23,13 @@ struct ClipVert
     nnz::Float64
     u::Float64
     v::Float64
+end
+
+struct RasterTri
+    a::ClipVert
+    b::ClipVert
+    c::ClipVert
+    model::Ptr{Model3D}
 end
 
 struct Render3D
@@ -63,6 +72,16 @@ struct Render3D
     blank::Ptr{Model3D}
     tmpmat::Ptr{Float64}
     invmat::Ptr{Float64}
+    threads::Int32
+    tri_count::Int32
+    tris::Ptr{RasterTri}
+    worker_sample::Ptr{Int32}
+    worker_color::Ptr{Int32}
+    worker_scratch::Ptr{Float64}
+    job_depth::Ptr{Float64}
+    job_depth_only::Int32
+    job_kind::Int32
+    job_bands::Int32
 end
 
 function render3d_slot(do_set::Int32, value::UInt64)::UInt64
@@ -121,6 +140,10 @@ end
 
 @inline function clip_at(base::Ptr{ClipVert}, index::Int32)::Ptr{ClipVert}
     return base + Int(index) * sizeof(ClipVert)
+end
+
+@inline function tri_at(base::Ptr{RasterTri}, index::Int32)::Ptr{RasterTri}
+    return base + Int(index) * sizeof(RasterTri)
 end
 
 function mat_identity(m::Ptr{Float64})
@@ -272,7 +295,11 @@ function render3d_state()::Ptr{Render3D}
     blank::Ptr{Model3D} = Ptr{Model3D}(wasm_malloc(UInt32(sizeof(Model3D))))
     tmpmat::Ptr{Float64} = Ptr{Float64}(wasm_malloc(UInt32(128)))
     invmat::Ptr{Float64} = Ptr{Float64}(wasm_malloc(UInt32(128)))
-    if queue == Ptr{Int32}(C_NULL) || mats == Ptr{Float64}(C_NULL) || scratch == Ptr{Float64}(C_NULL) || sample == Ptr{Int32}(C_NULL) || color == Ptr{Int32}(C_NULL) || verts == Ptr{ClipVert}(C_NULL) || blank == Ptr{Model3D}(C_NULL) || tmpmat == Ptr{Float64}(C_NULL) || invmat == Ptr{Float64}(C_NULL)
+    tris::Ptr{RasterTri} = Ptr{RasterTri}(wasm_malloc(UInt32(RENDER3D_TRI_CAP % UInt32) * UInt32(sizeof(RasterTri))))
+    worker_sample::Ptr{Int32} = Ptr{Int32}(wasm_malloc(UInt32(RENDER3D_MAX_THREADS % UInt32) * UInt32(12)))
+    worker_color::Ptr{Int32} = Ptr{Int32}(wasm_malloc(UInt32(RENDER3D_MAX_THREADS % UInt32) * UInt32(12)))
+    worker_scratch::Ptr{Float64} = Ptr{Float64}(wasm_malloc(UInt32(RENDER3D_MAX_THREADS % UInt32) * UInt32(128)))
+    if queue == Ptr{Int32}(C_NULL) || mats == Ptr{Float64}(C_NULL) || scratch == Ptr{Float64}(C_NULL) || sample == Ptr{Int32}(C_NULL) || color == Ptr{Int32}(C_NULL) || verts == Ptr{ClipVert}(C_NULL) || blank == Ptr{Model3D}(C_NULL) || tmpmat == Ptr{Float64}(C_NULL) || invmat == Ptr{Float64}(C_NULL) || tris == Ptr{RasterTri}(C_NULL) || worker_sample == Ptr{Int32}(C_NULL) || worker_color == Ptr{Int32}(C_NULL) || worker_scratch == Ptr{Float64}(C_NULL)
         return Ptr{Render3D}(C_NULL)
     end
     unsafe_store!(blank, model_blank())
@@ -295,6 +322,8 @@ function render3d_state()::Ptr{Render3D}
         f64_at(mats, Int32(96)),
         f64_at(mats, Int32(112)),
         scratch, sample, color, verts, blank, tmpmat, invmat,
+        Int32(0), Int32(0), tris, worker_sample, worker_color, worker_scratch,
+        Ptr{Float64}(C_NULL), Int32(0), Int32(0), Int32(1),
     ))
     llvm_set_render3d(state)
     return state
@@ -625,9 +654,7 @@ end
 function render3d_shade_fragment(
     state::Ptr{Render3D},
     model::Ptr{Model3D},
-    a::ClipVert,
-    b::ClipVert,
-    c::ClipVert,
+    tri_index::Int32,
     alpha::Float64,
     beta::Float64,
     gamma::Float64,
@@ -636,10 +663,16 @@ function render3d_shade_fragment(
     z::Float64,
     depth_only::Int32,
     out::Ptr{Int32},
+    sample::Ptr{Int32},
+    scratch::Ptr{Float64},
 )::Int32
     if depth_only == Int32(1)
         return Int32(1)
     end
+    tri_ptr::Ptr{ClipVert} = Ptr{ClipVert}(tri_at(state.tris, tri_index))
+    a::ClipVert = unsafe_load(clip_at(tri_ptr, Int32(0)))
+    b::ClipVert = unsafe_load(clip_at(tri_ptr, Int32(1)))
+    c::ClipVert = unsafe_load(clip_at(tri_ptr, Int32(2)))
     wa::Float64 = alpha
     wb::Float64 = beta
     wc::Float64 = gamma
@@ -664,7 +697,6 @@ function render3d_shade_fragment(
     u::Float64 = wa * a.u + wb * b.u + wc * c.u
     v::Float64 = wa * a.v + wb * b.v + wc * c.v
 
-    sample::Ptr{Int32} = state.sample
     if sample == Ptr{Int32}(C_NULL)
         return Int32(0)
     end
@@ -759,9 +791,9 @@ function render3d_shade_fragment(
     spec::Float64 = llvm_pow(rdotv, spec_power)
     shadow::Float64 = 1.0
     if state.shadows == Int32(1)
-        screen::Ptr{Float64} = f64_at(state.scratch, Int32(8))
-        mapped::Ptr{Float64} = f64_at(state.scratch, Int32(12))
-        if screen != Ptr{Float64}(C_NULL) && mapped != Ptr{Float64}(C_NULL)
+        screen::Ptr{Float64} = f64_at(scratch, Int32(8))
+        mapped::Ptr{Float64} = f64_at(scratch, Int32(12))
+        if scratch != Ptr{Float64}(C_NULL) && screen != Ptr{Float64}(C_NULL) && mapped != Ptr{Float64}(C_NULL)
             unsafe_store!(f64_at(screen, Int32(0)), Float64(sx))
             unsafe_store!(f64_at(screen, Int32(1)), Float64(sy))
             unsafe_store!(f64_at(screen, Int32(2)), z)
@@ -813,13 +845,21 @@ end
 
 function render3d_raster_triangle(
     state::Ptr{Render3D},
-    model::Ptr{Model3D},
-    a::ClipVert,
-    b::ClipVert,
-    c::ClipVert,
+    tri_index::Int32,
     depth::Ptr{Float64},
     depth_only::Int32,
+    band_y0::Int32,
+    band_y1::Int32,
+    sample::Ptr{Int32},
+    color::Ptr{Int32},
+    scratch::Ptr{Float64},
 )
+    tri_ptr::Ptr{RasterTri} = tri_at(state.tris, tri_index)
+    model::Ptr{Model3D} = unsafe_load(tri_ptr).model
+    vert_ptr::Ptr{ClipVert} = Ptr{ClipVert}(tri_ptr)
+    a::ClipVert = unsafe_load(clip_at(vert_ptr, Int32(0)))
+    b::ClipVert = unsafe_load(clip_at(vert_ptr, Int32(1)))
+    c::ClipVert = unsafe_load(clip_at(vert_ptr, Int32(2)))
     if a.w <= 0.1 || b.w <= 0.1 || c.w <= 0.1
         return
     end
@@ -871,25 +911,38 @@ function render3d_raster_triangle(
     if maxy >= state.height
         maxy = state.height - Int32(1)
     end
+    if miny < band_y0
+        miny = band_y0
+    end
+    if maxy > band_y1
+        maxy = band_y1
+    end
+    if minx > maxx || miny > maxy
+        return
+    end
     fb::Ptr{SoftFramebuffer} = llvm_get_framebuffer()
-    color::Ptr{Int32} = state.color
     if color == Ptr{Int32}(C_NULL)
         return
     end
+    inv_area::Float64 = 1.0 / area
+    alpha_dx::Float64 = (render3d_signed_area(1.5, 0.5, b.sx, b.sy, c.sx, c.sy) - render3d_signed_area(0.5, 0.5, b.sx, b.sy, c.sx, c.sy)) * inv_area
+    beta_dx::Float64 = (render3d_signed_area(1.5, 0.5, c.sx, c.sy, a.sx, a.sy) - render3d_signed_area(0.5, 0.5, c.sx, c.sy, a.sx, a.sy)) * inv_area
+    gamma_dx::Float64 = (render3d_signed_area(1.5, 0.5, a.sx, a.sy, b.sx, b.sy) - render3d_signed_area(0.5, 0.5, a.sx, a.sy, b.sx, b.sy)) * inv_area
+    z_dx::Float64 = alpha_dx * a.nz + beta_dx * b.nz + gamma_dx * c.nz
     y::Int32 = miny
     while y <= maxy
+        px::Float64 = Float64(minx) + 0.5
+        py::Float64 = Float64(y) + 0.5
+        alpha::Float64 = render3d_signed_area(px, py, b.sx, b.sy, c.sx, c.sy) * inv_area
+        beta::Float64 = render3d_signed_area(px, py, c.sx, c.sy, a.sx, a.sy) * inv_area
+        gamma::Float64 = render3d_signed_area(px, py, a.sx, a.sy, b.sx, b.sy) * inv_area
+        z::Float64 = alpha * a.nz + beta * b.nz + gamma * c.nz
         x::Int32 = minx
         while x <= maxx
-            px::Float64 = Float64(x) + 0.5
-            py::Float64 = Float64(y) + 0.5
-            alpha::Float64 = render3d_signed_area(px, py, b.sx, b.sy, c.sx, c.sy) / area
-            beta::Float64 = render3d_signed_area(px, py, c.sx, c.sy, a.sx, a.sy) / area
-            gamma::Float64 = render3d_signed_area(px, py, a.sx, a.sy, b.sx, b.sy) / area
             if alpha >= 0.0 && beta >= 0.0 && gamma >= 0.0
-                z::Float64 = alpha * a.nz + beta * b.nz + gamma * c.nz
                 index::Int32 = y * state.width + x
                 if z > unsafe_load(f64_at(depth, index))
-                    if render3d_shade_fragment(state, model, a, b, c, alpha, beta, gamma, x, y, z, depth_only, color) == Int32(1)
+                    if render3d_shade_fragment(state, model, tri_index, alpha, beta, gamma, x, y, z, depth_only, color, sample, scratch) == Int32(1)
                         unsafe_store!(f64_at(depth, index), z)
                         if depth_only == Int32(0) && fb != Ptr{SoftFramebuffer}(C_NULL) && fb.pixels != Ptr{UInt32}(C_NULL)
                             fb_y::Int32 = state.height - Int32(1) - y
@@ -901,9 +954,88 @@ function render3d_raster_triangle(
                     end
                 end
             end
+            alpha += alpha_dx
+            beta += beta_dx
+            gamma += gamma_dx
+            z += z_dx
             x += Int32(1)
         end
         y += Int32(1)
+    end
+    return
+end
+
+function render3d_push_tri(state::Ptr{Render3D}, model::Ptr{Model3D}, a::ClipVert, b::ClipVert, c::ClipVert)
+    if state.tris == Ptr{RasterTri}(C_NULL) || state.tri_count >= RENDER3D_TRI_CAP
+        return
+    end
+    unsafe_store!(tri_at(state.tris, state.tri_count), RasterTri(a, b, c, model))
+    state.tri_count = state.tri_count + Int32(1)
+    return
+end
+
+function render3d_ensure_threads(state::Ptr{Render3D})
+    if state.threads > Int32(0)
+        return
+    end
+    llvm_jg_threads_set(Int32(0))
+    state.threads = llvm_jg_threads_count()
+    if state.threads < Int32(1)
+        state.threads = Int32(1)
+    end
+    return
+end
+
+function render3d_dispatch_raster(state::Ptr{Render3D}, depth::Ptr{Float64}, depth_only::Int32)
+    if state.tri_count <= Int32(0)
+        return
+    end
+    render3d_ensure_threads(state)
+    state.job_depth = depth
+    state.job_depth_only = depth_only
+    state.job_kind = Int32(0)
+    bands::Int32 = state.threads
+    if bands > state.height
+        bands = state.height
+    end
+    if bands < Int32(1)
+        bands = Int32(1)
+    end
+    state.job_bands = bands
+    llvm_jg_threads_run(Int32(0), bands)
+    state.tri_count = Int32(0)
+    return
+end
+
+function render3d_band_range(state::Ptr{Render3D}, band::Int32, y0_out::Ptr{Int32}, y1_out::Ptr{Int32})
+    bands::Int32 = state.job_bands
+    if bands < Int32(1)
+        bands = Int32(1)
+    end
+    y0::Int32 = f64_to_i32(Float64(band) * Float64(state.height) / Float64(bands))
+    y1::Int32 = f64_to_i32(Float64(band + Int32(1)) * Float64(state.height) / Float64(bands)) - Int32(1)
+    unsafe_store!(y0_out, y0)
+    unsafe_store!(y1_out, y1)
+    return
+end
+
+function render3d_raster_band(band::Int32)
+    state::Ptr{Render3D} = llvm_get_render3d()
+    if state == Ptr{Render3D}(C_NULL) || state.tris == Ptr{RasterTri}(C_NULL)
+        return
+    end
+    if band < Int32(0) || band >= RENDER3D_MAX_THREADS
+        return
+    end
+    y0::Int32 = f64_to_i32(Float64(band) * Float64(state.height) / Float64(state.job_bands))
+    y1::Int32 = f64_to_i32(Float64(band + Int32(1)) * Float64(state.height) / Float64(state.job_bands)) - Int32(1)
+    sample::Ptr{Int32} = i32_at(state.worker_sample, band * Int32(3))
+    color::Ptr{Int32} = i32_at(state.worker_color, band * Int32(3))
+    scratch::Ptr{Float64} = f64_at(state.worker_scratch, band * Int32(16))
+    i::Int32 = Int32(0)
+    while i < state.tri_count
+        render3d_raster_triangle(state, i, state.job_depth, state.job_depth_only, y0, y1, sample, color, scratch)
+        i += Int32(1)
     end
     return
 end
@@ -929,9 +1061,10 @@ function render3d_draw_model_pass(state::Ptr{Render3D}, model::Ptr{Model3D}, mvp
         render3d_project_vertex(state, model, face, Int32(0), mvp, clip_at(verts, Int32(0)))
         render3d_project_vertex(state, model, face, Int32(1), mvp, clip_at(verts, Int32(1)))
         render3d_project_vertex(state, model, face, Int32(2), mvp, clip_at(verts, Int32(2)))
-        render3d_raster_triangle(state, model, unsafe_load(clip_at(verts, Int32(0))), unsafe_load(clip_at(verts, Int32(1))), unsafe_load(clip_at(verts, Int32(2))), depth, depth_only)
+        render3d_push_tri(state, model, unsafe_load(clip_at(verts, Int32(0))), unsafe_load(clip_at(verts, Int32(1))), unsafe_load(clip_at(verts, Int32(2))))
         i += Int32(1)
     end
+    render3d_dispatch_raster(state, depth, depth_only)
     return
 end
 
@@ -977,14 +1110,15 @@ function render3d_draw_floor_pass(state::Ptr{Render3D}, mvp::Ptr{Float64}, depth
     render3d_floor_vertex(state, h, y, h, 1.0, 1.0, mvp, clip_at(verts, Int32(2)))
     render3d_floor_vertex(state, -h, y, h, 0.0, 1.0, mvp, clip_at(verts, Int32(3)))
     # Floor faces upward. Depending on camera, one winding is front-facing.
-    render3d_raster_triangle(state, blank_ptr, unsafe_load(clip_at(verts, Int32(0))), unsafe_load(clip_at(verts, Int32(2))), unsafe_load(clip_at(verts, Int32(1))), depth, depth_only)
-    render3d_raster_triangle(state, blank_ptr, unsafe_load(clip_at(verts, Int32(0))), unsafe_load(clip_at(verts, Int32(3))), unsafe_load(clip_at(verts, Int32(2))), depth, depth_only)
-    render3d_raster_triangle(state, blank_ptr, unsafe_load(clip_at(verts, Int32(0))), unsafe_load(clip_at(verts, Int32(1))), unsafe_load(clip_at(verts, Int32(2))), depth, depth_only)
-    render3d_raster_triangle(state, blank_ptr, unsafe_load(clip_at(verts, Int32(0))), unsafe_load(clip_at(verts, Int32(2))), unsafe_load(clip_at(verts, Int32(3))), depth, depth_only)
+    render3d_push_tri(state, blank_ptr, unsafe_load(clip_at(verts, Int32(0))), unsafe_load(clip_at(verts, Int32(2))), unsafe_load(clip_at(verts, Int32(1))))
+    render3d_push_tri(state, blank_ptr, unsafe_load(clip_at(verts, Int32(0))), unsafe_load(clip_at(verts, Int32(3))), unsafe_load(clip_at(verts, Int32(2))))
+    render3d_push_tri(state, blank_ptr, unsafe_load(clip_at(verts, Int32(0))), unsafe_load(clip_at(verts, Int32(1))), unsafe_load(clip_at(verts, Int32(2))))
+    render3d_push_tri(state, blank_ptr, unsafe_load(clip_at(verts, Int32(0))), unsafe_load(clip_at(verts, Int32(2))), unsafe_load(clip_at(verts, Int32(3))))
+    render3d_dispatch_raster(state, depth, depth_only)
     return
 end
 
-function render3d_apply_occlusion(state::Ptr{Render3D})
+function render3d_apply_occlusion(state::Ptr{Render3D}, y0::Int32, y1::Int32)
     if state.occlusion == Int32(0)
         return
     end
@@ -992,8 +1126,15 @@ function render3d_apply_occlusion(state::Ptr{Render3D})
     if fb == Ptr{SoftFramebuffer}(C_NULL) || fb.pixels == Ptr{UInt32}(C_NULL)
         return
     end
-    y::Int32 = Int32(1)
-    while y < state.height - Int32(1)
+    y::Int32 = y0
+    if y < Int32(1)
+        y = Int32(1)
+    end
+    y_end::Int32 = y1
+    if y_end > state.height - Int32(2)
+        y_end = state.height - Int32(2)
+    end
+    while y <= y_end
         x::Int32 = Int32(1)
         while x < state.width - Int32(1)
             index::Int32 = y * state.width + x
@@ -1037,7 +1178,7 @@ function render3d_apply_occlusion(state::Ptr{Render3D})
     return
 end
 
-function render3d_apply_toon_edges(state::Ptr{Render3D})
+function render3d_apply_toon_edges(state::Ptr{Render3D}, y0::Int32, y1::Int32)
     if state.shading != JG_SHADE_TOON
         return
     end
@@ -1045,8 +1186,15 @@ function render3d_apply_toon_edges(state::Ptr{Render3D})
     if fb == Ptr{SoftFramebuffer}(C_NULL) || fb.pixels == Ptr{UInt32}(C_NULL)
         return
     end
-    y::Int32 = Int32(1)
-    while y < state.height - Int32(1)
+    y::Int32 = y0
+    if y < Int32(1)
+        y = Int32(1)
+    end
+    y_end::Int32 = y1
+    if y_end > state.height - Int32(2)
+        y_end = state.height - Int32(2)
+    end
+    while y <= y_end
         x::Int32 = Int32(1)
         while x < state.width - Int32(1)
             z00::Float64 = unsafe_load(f64_at(state.zbuffer, (y - Int32(1)) * state.width + (x - Int32(1))))
@@ -1220,7 +1368,50 @@ function render3d_end()
         i += Int32(1)
     end
     render3d_draw_floor_pass(state, state.camera_mvp, state.zbuffer, Int32(0))
-    render3d_apply_occlusion(state)
-    render3d_apply_toon_edges(state)
+    render3d_ensure_threads(state)
+    bands::Int32 = state.threads
+    if bands > state.height
+        bands = state.height
+    end
+    if bands < Int32(1)
+        bands = Int32(1)
+    end
+    state.job_bands = bands
+    if state.occlusion == Int32(1)
+        state.job_kind = Int32(1)
+        llvm_jg_threads_run(Int32(1), bands)
+    end
+    if state.shading == JG_SHADE_TOON
+        state.job_kind = Int32(2)
+        llvm_jg_threads_run(Int32(1), bands)
+    end
+    return
+end
+
+function render3d_post_band(band::Int32)
+    state::Ptr{Render3D} = llvm_get_render3d()
+    if state == Ptr{Render3D}(C_NULL) || state.job_bands < Int32(1)
+        return
+    end
+    y0::Int32 = f64_to_i32(Float64(band) * Float64(state.height) / Float64(state.job_bands))
+    y1::Int32 = f64_to_i32(Float64(band + Int32(1)) * Float64(state.height) / Float64(state.job_bands)) - Int32(1)
+    if state.job_kind == Int32(1)
+        render3d_apply_occlusion(state, y0, y1)
+    elseif state.job_kind == Int32(2)
+        render3d_apply_toon_edges(state, y0, y1)
+    end
+    return
+end
+
+function render3d_set_threads(count::Int32)
+    state::Ptr{Render3D} = render3d_state()
+    if state == Ptr{Render3D}(C_NULL)
+        return
+    end
+    llvm_jg_threads_set(count)
+    state.threads = llvm_jg_threads_count()
+    if state.threads < Int32(1)
+        state.threads = Int32(1)
+    end
     return
 end

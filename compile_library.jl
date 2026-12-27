@@ -19,15 +19,19 @@ using StaticTools
 using StaticCompiler
 
 build_type = length(ARGS) > 0 ? lowercase(ARGS[1]) : "desktop"
-build_type in ("web", "desktop") || error("Usage: julia --project=. compile_library.jl [web|desktop]")
+build_type in ("web", "desktop", "desktop-gpu", "desktop-bgfx") || error("Usage: julia --project=. compile_library.jl [web|desktop|desktop-gpu|desktop-bgfx]")
 # wasm32 libc uses 32-bit long and size_t. scene_load.jl reads this before emitting file IO calls.
 const JG_TARGET_WASM = build_type == "web"
+# StaticCompiler emits the host 64-bit pointer ABI, so the browser link uses wasm64.
+const JG_WASM_MEMORY64 = build_type == "web"
+const JG_USE_BGFX = build_type == "desktop-bgfx"
+const JG_USE_GPU = build_type == "desktop-gpu" || JG_USE_BGFX
 
 compile_file = get(ENV, "FILE", "src/library.jl")
 include(joinpath(STATIC_ROOT, compile_file))
 
 lib_base = get(ENV, "LIB_NAME", "jg_static")
-output_dir = build_type == "web" ? "lib_wasm" : "lib_desktop"
+output_dir = build_type == "web" ? "lib_wasm" : (JG_USE_BGFX ? "lib_desktop_bgfx" : (JG_USE_GPU ? "lib_desktop_gpu" : "lib_desktop"))
 isdir(output_dir) || mkdir(output_dir)
 
 println("📚 Compiling Julia library for $build_type")
@@ -139,9 +143,10 @@ end
 
 if build_type == "web"
     compile_ok || exit(1)
-    println("\n🔨 Linking WebAssembly (engine + game/game.c)...")
+    game_src = get(ENV, "GAME", joinpath("game", "game.c"))
+    game_wasm_dir = joinpath(STATIC_ROOT, game_src == joinpath("game", "3dgame.c") || endswith(game_src, "3dgame.c") ? "game_wasm_3d" : "game_wasm")
+    println("\n🔨 Linking WebAssembly (engine + $game_src)...")
 
-    game_wasm_dir = joinpath(STATIC_ROOT, "game_wasm")
     isdir(game_wasm_dir) || mkdir(game_wasm_dir)
 
     ll_files = String[]
@@ -155,7 +160,8 @@ if build_type == "web"
     llvm_link === nothing && error("llvm-link not found — install Emscripten or: brew install llvm")
     run(Cmd(vcat([llvm_link, "-S", "-o", combined_ll], ll_files)))
     combined_content = read(combined_ll, String)
-    combined_content = replace(combined_content, r"target triple = \"[^\"]+\"" => "target triple = \"wasm32-unknown-emscripten\"")
+    combined_content = replace(combined_content, r"target triple = \"[^\"]+\"" => "target triple = \"wasm64-unknown-emscripten\"")
+    combined_content = replace(combined_content, r"target datalayout = \"[^\"]+\"" => "target datalayout = \"e-m:e-p:64:64-p10:8:8-p20:8:8-i64:64-n32:64-S128\"")
     combined_content = sanitize_ll_for_emscripten(combined_content)
     write(combined_ll, combined_content)
     println("✅ Combined LLVM IR: $combined_ll")
@@ -165,11 +171,13 @@ if build_type == "web"
     emcc === nothing && error("emcc not found — install Emscripten and source emsdk_env.sh")
     run(Cmd([
         emcc, combined_ll,
-        joinpath(STATIC_ROOT, "game", "game.c"),
+        isabspath(game_src) ? game_src : joinpath(STATIC_ROOT, game_src),
         joinpath(STATIC_ROOT, "jg_static_runtime.c"),
         "-DJG_NO_MAIN",
         "-O2",
+        "-sMEMORY64=1",
         "-sUSE_SDL=2",
+        "-sUSE_SDL_TTF=2",
         "-sUSE_SDL_IMAGE=2",
         "-sSDL2_IMAGE_FORMATS=[\"png\"]",
         "-sUSE_SDL_MIXER=2",
@@ -185,7 +193,9 @@ if build_type == "web"
         "--no-entry",
         "--preload-file", joinpath(STATIC_ROOT, "game", "assets") * "@/assets",
         "--preload-file", joinpath(STATIC_ROOT, "game", "scenes") * "@/scenes",
+        "--preload-file", joinpath(STATIC_ROOT, "models") * "@/models",
         "--use-preload-plugins",
+        "--post-js", joinpath(STATIC_ROOT, "web_post.js"),
         "-o", game_js,
     ]))
     println("✅ WebAssembly: $game_js")
@@ -216,6 +226,36 @@ elseif isdir("/usr/include/SDL2")
 end
 run_cmd("gcc", runtime_flags)
 
+gpu_o = ""
+if JG_USE_BGFX
+    gpu_c = joinpath(STATIC_ROOT, "jg_bgfx_runtime.cpp")
+    gpu_o = joinpath(output_dir, "jg_bgfx_runtime.o")
+    println(" Compiling jg_bgfx_runtime.cpp...")
+    gpu_flags = ["-c", "-O3", "-fPIC", "-std=c++20", "-DBX_CONFIG_DEBUG=0", "-o", gpu_o, gpu_c,
+        "-I", joinpath(STATIC_ROOT, "third_party/bgfx/include"),
+        "-I", joinpath(STATIC_ROOT, "third_party/bx/include"),
+        "-I", joinpath(STATIC_ROOT, "third_party/bimg/include")]
+    if isdir("/opt/homebrew/include/SDL2")
+        push!(gpu_flags, "-I/opt/homebrew/include")
+        push!(gpu_flags, "-I/opt/homebrew/include/SDL2")
+    elseif isdir("/usr/include/SDL2")
+        push!(gpu_flags, "-I/usr/include/SDL2")
+    end
+    run_cmd("clang++", gpu_flags)
+elseif JG_USE_GPU
+    gpu_c = joinpath(STATIC_ROOT, "jg_gpu_runtime.c")
+    gpu_o = joinpath(output_dir, "jg_gpu_runtime.o")
+    println(" Compiling jg_gpu_runtime.c...")
+    gpu_flags = ["-c", "-O3", "-fPIC", "-o", gpu_o, gpu_c]
+    if isdir("/opt/homebrew/include/SDL2")
+        push!(gpu_flags, "-I/opt/homebrew/include")
+        push!(gpu_flags, "-I/opt/homebrew/include/SDL2")
+    elseif isdir("/usr/include/SDL2")
+        push!(gpu_flags, "-I/usr/include/SDL2")
+    end
+    run_cmd("gcc", gpu_flags)
+end
+
 if Sys.iswindows()
     clang = resolve_windows_clang()
     println(" Compiling LLVM IR to PE objects with $clang ...")
@@ -232,6 +272,8 @@ for file in readdir(output_dir)
     endswith(file, ".o") || continue
     # Keep runtime .o separate; merge Julia objects only
     basename(file) == "jg_static_runtime.o" && continue
+    basename(file) == "jg_gpu_runtime.o" && continue
+    basename(file) == "jg_bgfx_runtime.o" && continue
     push!(julia_o_files, joinpath(output_dir, file))
 end
 
@@ -250,7 +292,8 @@ else
 end
 
 static_lib = joinpath(output_dir, "lib$(lib_base).a")
-run_cmd("ar", ["rcs", static_lib, merged_o, runtime_o])
+archive_objs = JG_USE_GPU ? [merged_o, runtime_o, gpu_o] : [merged_o, runtime_o]
+run_cmd("ar", vcat(["rcs", static_lib], archive_objs))
 println("✅ Static archive: $static_lib")
 
 if Sys.iswindows()
@@ -263,9 +306,31 @@ end
 if Sys.isapple()
     lib_name = "lib$(lib_base).dylib"
     system_libs = ["-Wl,-undefined,dynamic_lookup"]
+    if JG_USE_BGFX
+        push!(system_libs, "-lc++")
+        bgfx_lib = joinpath(STATIC_ROOT, "third_party/bgfx/.build/osx-arm64/bin")
+        append!(system_libs, [
+            joinpath(bgfx_lib, "libbgfxRelease.a"),
+            joinpath(bgfx_lib, "libbimgRelease.a"),
+            joinpath(bgfx_lib, "libbxRelease.a"),
+            "-framework", "Metal",
+            "-framework", "Cocoa",
+            "-framework", "QuartzCore",
+            "-framework", "IOKit",
+            "-framework", "Foundation",
+            "-framework", "CoreVideo",
+            "-framework", "CoreMedia",
+            "-framework", "VideoToolbox",
+        ])
+    elseif JG_USE_GPU
+        push!(system_libs, "-framework", "OpenGL")
+    end
 else
     lib_name = "lib$(lib_base).so"
     system_libs = ["-ldl", "-lpthread", "-lm"]
+    if JG_USE_GPU
+        push!(system_libs, "-lGL")
+    end
 end
 
 lib_path = joinpath(output_dir, lib_name)
@@ -279,6 +344,7 @@ else
     String[]
 end
 # No -flto on final link: mix LTO Julia .o with non-LTO C runtime.
-run_cmd("gcc", vcat(["-shared", "-O3", "-fPIC"], soname, ["-o", lib_path, merged_o, runtime_o], system_libs))
+link_objs = JG_USE_GPU ? [merged_o, runtime_o, gpu_o] : [merged_o, runtime_o]
+run_cmd("gcc", vcat(["-shared", "-O3", "-fPIC"], soname, ["-o", lib_path], link_objs, system_libs))
 println("✅ Shared library: $lib_path")
 println("\n💡 Verify: ./build_host.sh")

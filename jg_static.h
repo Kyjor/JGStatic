@@ -80,6 +80,7 @@ void render3d_begin(void);
 void render3d_draw(int32_t id);
 void render3d_draw_floor(double y, double half_size);
 void render3d_end(void);
+void render3d_set_threads(int32_t count);
 
 void game_quit(void);
 int32_t keyboard_is_down(int32_t key);

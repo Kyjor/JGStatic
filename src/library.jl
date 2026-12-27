@@ -16,4 +16,14 @@ include("scene/scene_load.jl")
 include("scene/wireframe_model.jl")
 include("engine/static_functions.jl")
 include("scene/model3d.jl")
-include("engine/render3d.jl")
+if !@isdefined(JG_USE_GPU)
+    const JG_USE_GPU = false
+end
+if !@isdefined(JG_USE_BGFX)
+    const JG_USE_BGFX = false
+end
+if JG_USE_GPU
+    include("engine/render3d_gpu.jl")
+else
+    include("engine/render3d.jl")
+end

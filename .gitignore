@@ -1,9 +1,17 @@
 
 lib_desktop/
+lib_desktop_gpu/
+lib_desktop_bgfx/
+third_party/
 lib_wasm/
 game_wasm/
+game_wasm_3d/
 game.data
 
 game/a.out
 
 game/game
+game/3dgame
+game/3dgame_gpu
+game/3dgame_bgfx
+game/template

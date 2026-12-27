@@ -2,6 +2,8 @@
 
 C game framework. See `docs/framework.md` for the public API, the 2D template in `game/template.c`, and the 3D viewer in `game/3dgame.c`.
 
+`julia --project=. compile_library.jl desktop` builds the software renderer. `julia --project=. compile_library.jl desktop-gpu` builds the separate OpenGL renderer into `lib_desktop_gpu`.
+
 ## Globals
 
 StaticCompiler compiles each exported function into its own object file, so a Julia `global` is not shared. Put one LLVM global in a slot function and list that function in `src/functions_table.jl`. That object file owns the storage.

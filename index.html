@@ -12,8 +12,8 @@
       canvas.emscripten {
         border: 0px none;
         background-color: black;
-        width: 640px;
-        height: 480px;
+        width: auto;
+        height: auto;
         image-rendering: pixelated;
         image-rendering: crisp-edges;
       }
@@ -76,8 +76,8 @@
       var canvasElement = document.getElementById('canvas');
       var outputElement = document.getElementById('output');
       if (outputElement) outputElement.value = '';
-      canvasElement.width = 640;
-      canvasElement.height = 480;
+      canvasElement.width = 1280;
+      canvasElement.height = 720;
       var Module = {
         locateFile(path) {
           return 'game_wasm/' + path;

@@ -124,6 +124,41 @@ function llvm_ttf_render(font::Ptr{Cvoid}, text::Ptr{UInt8}, r::UInt8, g::UInt8,
     """, "main"), Ptr{SDL_Surface}, Tuple{Ptr{Cvoid}, Ptr{UInt8}, UInt8, UInt8, UInt8, UInt8}, font, text, r, g, b, a)
 end
 
+function llvm_jg_threads_set(count::Int32)
+    Base.llvmcall(("""
+        declare void @jg_threads_set(i32) nounwind
+        define void @main(i32 %count) {
+        entry:
+            call void @jg_threads_set(i32 %count)
+            ret void
+        }
+    """, "main"), Cvoid, Tuple{Int32}, count)
+    return
+end
+
+function llvm_jg_threads_count()::Int32
+    return Base.llvmcall(("""
+        declare i32 @jg_threads_count() nounwind
+        define i32 @main() {
+        entry:
+            %n = call i32 @jg_threads_count()
+            ret i32 %n
+        }
+    """, "main"), Int32, Tuple{})
+end
+
+function llvm_jg_threads_run(kind::Int32, bands::Int32)
+    Base.llvmcall(("""
+        declare void @jg_threads_run(i32, i32) nounwind
+        define void @main(i32 %kind, i32 %bands) {
+        entry:
+            call void @jg_threads_run(i32 %kind, i32 %bands)
+            ret void
+        }
+    """, "main"), Cvoid, Tuple{Int32, Int32}, kind, bands)
+    return
+end
+
 function llvm_ttf_size(font::Ptr{Cvoid}, text::Ptr{UInt8}, w::Ptr{Int32}, h::Ptr{Int32})::Int32
     return Base.llvmcall(("""
         declare i32 @jg_ttf_size(i8*, i8*, i32*, i32*) nounwind

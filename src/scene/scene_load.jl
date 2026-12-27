@@ -286,7 +286,7 @@ function llvm_fopen(path::Ptr{UInt8}, mode::Ptr{UInt8})::Ptr{Cvoid}
     """, "main"), Ptr{Cvoid}, Tuple{Ptr{UInt8}, Ptr{UInt8}}, path, mode)
 end
 
-if JG_TARGET_WASM
+if JG_TARGET_WASM && !(isdefined(@__MODULE__, :JG_WASM_MEMORY64) && JG_WASM_MEMORY64)
     # wasm32: long and size_t are i32. Julia still passes sizes as i64.
     function llvm_fseek(file::Ptr{Cvoid}, offset::Int64, whence::Int32)::Int32
         return Base.llvmcall(("""

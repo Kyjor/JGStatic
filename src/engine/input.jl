@@ -7,10 +7,6 @@ const SDL_EVENT_MOUSEBUTTONDOWN = UInt32(1025)
 const SDL_EVENT_MOUSEBUTTONUP = UInt32(1026)
 const SDL_EVENT_MOUSEWHEEL = UInt32(1027)
 const SDL_EVENT_WINDOW = UInt32(512)
-const SDL_WINDOWEVENT_RESIZED = UInt8(5)
-const SDL_WINDOWEVENT_SIZE_CHANGED = UInt8(6)
-const SDL_WINDOWEVENT_FOCUS_GAINED = UInt8(12)
-const SDL_WINDOWEVENT_FOCUS_LOST = UInt8(13)
 
 function poll_events()::Int32
     event_ptr::Ptr{SDL_Event} = Ptr{SDL_Event}(wasm_malloc(SDL_EVENT_BYTES))
@@ -80,14 +76,14 @@ function poll_events()::Int32
         elseif event_type == SDL_EVENT_WINDOW
             bytes = Ptr{UInt8}(event_ptr)
             kind::UInt8 = unsafe_load(bytes + 12)
-            if kind == SDL_WINDOWEVENT_RESIZED || kind == SDL_WINDOWEVENT_SIZE_CHANGED
+            if kind == UInt8(SDL_WINDOWEVENT_RESIZED) || kind == UInt8(SDL_WINDOWEVENT_SIZE_CHANGED)
                 ww::Int32 = unsafe_load(Ptr{Int32}(bytes + 16))
                 wh::Int32 = unsafe_load(Ptr{Int32}(bytes + 20))
                 framebuffer_resize(ww, wh)
                 llvm_game_resized(ww, wh)
-            elseif kind == SDL_WINDOWEVENT_FOCUS_GAINED
+            elseif kind == UInt8(SDL_WINDOWEVENT_FOCUS_GAINED)
                 llvm_game_focus(Int32(1))
-            elseif kind == SDL_WINDOWEVENT_FOCUS_LOST
+            elseif kind == UInt8(SDL_WINDOWEVENT_FOCUS_LOST)
                 llvm_game_focus(Int32(0))
             end
         end
