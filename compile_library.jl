@@ -144,7 +144,12 @@ end
 if build_type == "web"
     compile_ok || exit(1)
     game_src = get(ENV, "GAME", joinpath("game", "game.c"))
-    game_wasm_dir = joinpath(STATIC_ROOT, game_src == joinpath("game", "3dgame.c") || endswith(game_src, "3dgame.c") ? "game_wasm_3d" : "game_wasm")
+    game_wasm_dir = joinpath(STATIC_ROOT, "game_wasm")
+    if endswith(game_src, "platformer.c")
+        game_wasm_dir = joinpath(STATIC_ROOT, "game_wasm_platformer")
+    elseif endswith(game_src, "3dgame.c")
+        game_wasm_dir = joinpath(STATIC_ROOT, "game_wasm_3d")
+    end
     println("\n🔨 Linking WebAssembly (engine + $game_src)...")
 
     isdir(game_wasm_dir) || mkdir(game_wasm_dir)

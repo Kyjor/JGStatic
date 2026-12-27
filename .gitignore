@@ -14,4 +14,6 @@ game/game
 game/3dgame
 game/3dgame_gpu
 game/3dgame_bgfx
+game/platformer
 game/template
+game_wasm_platformer/

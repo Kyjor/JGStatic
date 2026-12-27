@@ -113,6 +113,8 @@ Shading modes are `JG_SHADE_FLAT`, `JG_SHADE_PHONG`, `JG_SHADE_TEXTURED`, `JG_SH
 
 `game/3dgame.c` is the viewer. Arrow keys or WASD orbit, Z/X zoom, Q/E change models, 1–5 change shading, T toggles shadows, and O toggles ambient occlusion.
 
+`game/platformer.c` is a short 3D platformer. WASD moves, Q/E or the arrow keys turn the camera, Space jumps, and R restarts. Each platform is its own loaded model, because a model keeps one transform.
+
 The default library rasterizes in software. A separate GPU build uses OpenGL and the same C API:
 
 ```sh
